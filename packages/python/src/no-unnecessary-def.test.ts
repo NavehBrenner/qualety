@@ -84,6 +84,22 @@ test("one src-layout caller and unused def exit 1", async () => {
   expect(result.out).not.toMatch(NO_SUGGESTION);
 });
 
+test("pyproject script and entry-point targets count as uses", async () => {
+  const result = await runFixture("def-ok-entry-point");
+  expect(result.err).toBe("");
+  expect(result.out).toBe("");
+  expect(result.code).toBe(0);
+});
+
+test("entry-point target is quiet but other small helpers still report", async () => {
+  const result = await runFixture("def-bad-entry-point");
+  expect(result.err).toBe("");
+  expect(result.code).toBe(1);
+  expect(result.out).toMatch(/"wrap" is only used once and does not pay for the indirection/);
+  expect(result.out).toMatch(/"unused_fn" is not used and does not pay for the indirection/);
+  expect(result.out).not.toMatch(/"main"/);
+});
+
 test("pass-through in __init__.py is quiet", async () => {
   const result = await runFixture("def-ok-init");
   expect(result.err).toBe("");

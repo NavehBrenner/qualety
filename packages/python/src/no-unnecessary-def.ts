@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import { defineRule, type RuleContext } from "qualety";
-import type { PythonNode, PythonSource } from "./python.ts";
+import type { EntryPoint, PythonNode, PythonSource } from "./python.ts";
 import {
   asNodes,
   childNodes,
@@ -54,7 +54,9 @@ export const noUnnecessaryDef = defineRule({
     const scannedByPackage = groupByPackage(artifact.sources, cwd);
     for (const group of scannedByPackage.values()) {
       if (group.length > 0) {
-        scanPackageGroup(group, artifact.sources, cwd, context);
+        const entryPoints = artifact.entryPoints instanceof Map ? artifact.entryPoints : undefined;
+        const groupEntryPoints = entryPoints?.get(group[0]?.packageDir ?? "") ?? [];
+        scanPackageGroup(group, artifact.sources, groupEntryPoints, cwd, context);
       }
     }
   },
@@ -63,6 +65,7 @@ export const noUnnecessaryDef = defineRule({
 function scanPackageGroup(
   group: readonly PythonSource[],
   allSources: ReadonlyMap<string, PythonSource>,
+  entryPoints: readonly EntryPoint[],
   cwd: string,
   context: Pick<RuleContext, "report">,
 ) {
@@ -88,9 +91,29 @@ function scanPackageGroup(
       externalOnlyClasses,
     );
   });
+  markEntryPoints(entryPoints, defs, valueLoads);
   for (const def of defs) {
     if (!valueLoads.has(defKey(def))) {
       considerDef(def, context, callCounts, silenced, externalOnlyClasses);
+    }
+  }
+}
+
+// An installed script launcher calls the target, so it is a use no call site shows.
+function markEntryPoints(
+  entryPoints: readonly EntryPoint[],
+  defs: readonly Def[],
+  valueLoads: Set<string>,
+) {
+  for (const { file, path } of entryPoints) {
+    if (path.length > 2) {
+      continue;
+    }
+    const name = path[path.length - 1] ?? "";
+    const className = path.length === 2 ? (path[0] ?? "") : "";
+    const key = findDefKey(defs, file, name, className);
+    if (key !== undefined) {
+      valueLoads.add(key);
     }
   }
 }

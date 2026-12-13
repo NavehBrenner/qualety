@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
   asNodes,
@@ -24,6 +25,7 @@ import {
   nodeRange,
   publicInitNames,
   readDunderAll,
+  resolvePackageModule,
   scanPathLoadUses,
   stringConstant,
   tallyResolvedUse,
@@ -72,4 +74,18 @@ test("walk helpers", () => {
   expect(isPublicCallable({ _type: "FunctionDef", name: "foo" }, "", false, undefined)).toBe(true);
   expect(intConstant({ _type: "Constant", value: 3 })).toBe(3);
   expect(stringConstant({ _type: "Constant", value: "x" })).toBe("x");
+});
+
+test("resolvePackageModule finds flat and src layouts", () => {
+  const flat = join("/repo", "flat", "cli.py");
+  const srcInit = join("/repo", "src", "pkg", "__init__.py");
+  const sources = new Map(
+    [flat, srcInit].map((file) => [
+      file,
+      { file, text: "", tree: { _type: "Module" }, packageDir: "/repo" },
+    ]),
+  );
+  expect(resolvePackageModule("flat.cli", "/repo", sources)).toBe(flat);
+  expect(resolvePackageModule("pkg", "/repo", sources)).toBe(srcInit);
+  expect(resolvePackageModule("missing", "/repo", sources)).toBeUndefined();
 });

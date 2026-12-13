@@ -1,5 +1,5 @@
 import { defineRule, type RuleContext } from "qualety";
-import type { PythonNode, PythonSource } from "./python.ts";
+import type { EntryPoint, PythonNode, PythonSource } from "./python.ts";
 import {
   asNodes,
   childNodes,
@@ -52,7 +52,9 @@ export const noUnnecessaryClass = defineRule({
     }
     for (const group of groupByPackage(artifact.sources, cwd).values()) {
       if (group.length > 0) {
-        scanClasses(group, artifact.sources, cwd, context);
+        const entryPoints = artifact.entryPoints instanceof Map ? artifact.entryPoints : undefined;
+        const groupEntryPoints = entryPoints?.get(group[0]?.packageDir ?? "") ?? [];
+        scanClasses(group, artifact.sources, groupEntryPoints, cwd, context);
       }
     }
   },
@@ -61,6 +63,7 @@ export const noUnnecessaryClass = defineRule({
 function scanClasses(
   group: readonly PythonSource[],
   allSources: ReadonlyMap<string, PythonSource>,
+  entryPoints: readonly EntryPoint[],
   cwd: string,
   context: Pick<RuleContext, "report">,
 ) {
@@ -74,6 +77,13 @@ function scanClasses(
   const silenced = scanPathLoadUses(group, allSources, cwd, (unit, fileBinds) => {
     tallyClassFile(unit, fileBinds, classes, byKey, useCounts, valueLoads);
   });
+  // An entry point naming the class (`mod:Cls` or `mod:Cls.method`) is a use from the launcher.
+  for (const { file, path } of entryPoints) {
+    const key = path.length <= 2 ? findClassKey(classes, file, path[0] ?? "") : undefined;
+    if (key !== undefined) {
+      valueLoads.add(key);
+    }
+  }
   for (const item of classes) {
     if (!valueLoads.has(classKey(item))) {
       considerClass(item, context, useCounts, silenced);
