@@ -1,0 +1,12 @@
+[project]
+name = "demo"
+version = "0.0.0"
+
+[project.scripts]
+demo-cli = "demo.cli:main"
+
+[project.gui-scripts]
+"demo-gui" = "demo.cli:Window.open"
+
+[project.entry-points."demo.hooks"]
+startup = "demo.hooks:on_start [extra]"

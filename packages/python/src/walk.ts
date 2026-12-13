@@ -302,6 +302,18 @@ function mergePathLoads(
   }
 }
 
+export function resolvePackageModule(
+  module: string,
+  packageDir: string,
+  sources: ReadonlyMap<string, PythonSource>,
+): string | undefined {
+  const parts = module.split(".");
+  return (
+    moduleHit(join(packageDir, ...parts), sources) ??
+    moduleHit(join(packageDir, "src", ...parts), sources)
+  );
+}
+
 function resolveModuleFile(
   fromFile: string,
   module: string | undefined,

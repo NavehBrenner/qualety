@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { defineRule, type RuleContext } from "qualety";
+import { readEntryPointTargets } from "./entry-points.ts";
 import type { PythonNode, PythonSource } from "./python.ts";
 import {
   asNodes,
@@ -13,6 +14,7 @@ import {
   isPythonNode,
   isSmallAndFlat,
   nameRange,
+  resolvePackageModule,
   scanPathLoadUses,
   tallyResolvedUse,
 } from "./walk.ts";
@@ -88,9 +90,36 @@ function scanPackageGroup(
       externalOnlyClasses,
     );
   });
+  markEntryPoints(group, defs, valueLoads);
   for (const def of defs) {
     if (!valueLoads.has(defKey(def))) {
       considerDef(def, context, callCounts, silenced, externalOnlyClasses);
+    }
+  }
+}
+
+// An installed script launcher calls the target, so it is a use no call site shows.
+function markEntryPoints(
+  group: readonly PythonSource[],
+  defs: readonly Def[],
+  valueLoads: Set<string>,
+) {
+  const packageDir = group[0]?.packageDir;
+  if (packageDir === undefined) {
+    return;
+  }
+  const sources = new Map(group.map((unit) => [unit.file, unit]));
+  for (const target of readEntryPointTargets(packageDir)) {
+    const file = resolvePackageModule(target.module, packageDir, sources);
+    const path = target.attribute.split(".");
+    if (file === undefined || path.length > 2) {
+      continue;
+    }
+    const name = path[path.length - 1] ?? "";
+    const className = path.length === 2 ? (path[0] ?? "") : "";
+    const key = findDefKey(defs, file, name, className);
+    if (key !== undefined) {
+      valueLoads.add(key);
     }
   }
 }
