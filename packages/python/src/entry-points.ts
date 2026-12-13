@@ -8,12 +8,8 @@ export type EntryPoint = {
   path: string[];
 };
 
-const ENTRY_POINT_TABLES = new Set([
-  "project.scripts",
-  "project.gui-scripts",
-  "tool.poetry.scripts",
-]);
-const INLINE_ENTRY_POINT_KEYS = new Set(["scripts", "gui-scripts"]);
+const ENTRY_POINT_TABLE =
+  /^(?:project\.scripts|project\.gui-scripts|project\.entry-points\..+|tool\.poetry\.scripts)$/;
 
 /**
  * Entry points per package dir. The installed launcher calls each target, so
@@ -52,31 +48,24 @@ export function collectEntryPoints(
  */
 export function parseEntryPointReferences(text: string): string[] {
   const references: string[] = [];
-  let table: string | undefined;
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    const header = /^\[\s*([^[\]]+?)\s*\]$/.exec(line);
-    if (header?.[1] !== undefined) {
-      table = header[1].replace(/["']/g, "");
-      continue;
-    }
+  // "" outside any table and inside an array-of-tables header ([[...]])
+  let table = "";
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("[") || (line.includes("=") && !line.startsWith("#")));
+  for (const line of lines) {
     if (line.startsWith("[")) {
-      table = undefined;
+      table = /^\[\s*([^[\]]+?)\s*\]$/.exec(line)?.[1]?.replace(/["']/g, "") ?? "";
       continue;
     }
-    let fragment: string | undefined;
-    if (
-      table !== undefined &&
-      (ENTRY_POINT_TABLES.has(table) || table.startsWith("project.entry-points."))
-    ) {
-      const equals = line.indexOf("=");
-      fragment = equals === -1 ? undefined : line.slice(equals + 1);
-    } else if (table === "project") {
-      const inline = /^["']?([\w-]+)["']?\s*=\s*\{(.*)\}/.exec(line);
-      fragment =
-        inline?.[1] !== undefined && INLINE_ENTRY_POINT_KEYS.has(inline[1]) ? inline[2] : undefined;
+    const equals = line.indexOf("=");
+    const key = line.slice(0, equals).trim().replace(/["']/g, "");
+    // `[project] scripts = { ... }` is the inline form of `[project.scripts]`
+    if (!ENTRY_POINT_TABLE.test(table) && !ENTRY_POINT_TABLE.test(`${table}.${key}`)) {
+      continue;
     }
-    for (const quoted of fragment?.matchAll(/"([^"]*)"|'([^']*)'/g) ?? []) {
+    for (const quoted of line.slice(equals + 1).matchAll(/"([^"]*)"|'([^']*)'/g)) {
       references.push(quoted[1] ?? quoted[2] ?? "");
     }
   }

@@ -9,6 +9,7 @@ name = "demo"
 
 [project.scripts]
 demo = "pkg.cli:main"
+# old = "pkg.cli:commented_out"
 "quoted-key" = 'pkg.cli:Runner.run'
 
 [project.gui-scripts]
