@@ -327,11 +327,7 @@ function resolveModuleFile(
     if (sibling !== undefined) {
       return sibling;
     }
-    const fromPackage = moduleHit(join(packageDir, ...parts), sources);
-    if (fromPackage !== undefined) {
-      return fromPackage;
-    }
-    return moduleHit(join(packageDir, "src", ...parts), sources);
+    return resolvePackageModule(parts.join("."), packageDir, sources);
   }
   let dir = dirname(fromFile);
   for (let index = 1; index < level; index += 1) {

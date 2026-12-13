@@ -1,8 +1,6 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { parseEntryPointTargets, readEntryPointTargets } from "./entry-points.ts";
+import { collectEntryPoints, parseEntryPointReferences } from "./entry-points.ts";
 
 test("reads scripts, gui-scripts, entry-point groups and poetry scripts", () => {
   const text = `
@@ -25,12 +23,12 @@ poetry-cli = "pkg.poetry:entry"
 [tool.ruff]
 line-length = "pkg.not:a_target"
 `;
-  expect(parseEntryPointTargets(text)).toEqual([
-    { module: "pkg.cli", attribute: "main" },
-    { module: "pkg.cli", attribute: "Runner.run" },
-    { module: "pkg.gui", attribute: "launch" },
-    { module: "pkg.hooks", attribute: "on_start" },
-    { module: "pkg.poetry", attribute: "entry" },
+  expect(parseEntryPointReferences(text)).toEqual([
+    "pkg.cli:main",
+    "pkg.cli:Runner.run",
+    "pkg.gui:launch",
+    "pkg.hooks:on_start [extra]",
+    "pkg.poetry:entry",
   ]);
 });
 
@@ -41,21 +39,24 @@ name = "demo"
 scripts = { demo = "pkg.cli:main", other = "pkg.cli:other" }
 dependencies = ["requests"]
 `;
-  expect(parseEntryPointTargets(text)).toEqual([
-    { module: "pkg.cli", attribute: "main" },
-    { module: "pkg.cli", attribute: "other" },
-  ]);
+  expect(parseEntryPointReferences(text)).toEqual(["pkg.cli:main", "pkg.cli:other"]);
 });
 
-test("skips values that are not object references", () => {
+test("resolves references to group sources and skips the rest", () => {
+  const packageDir = join("/repo", "app");
+  const cli = join(packageDir, "src", "pkg", "cli.py");
+  const sources = new Map([[cli, { file: cli, text: "", tree: { _type: "Module" }, packageDir }]]);
   const text = `
 [project.scripts]
+demo = "pkg.cli:main"
+method = "pkg.cli:Runner.run [extra]"
+missing = "pkg.nowhere:main"
 broken = "not an object reference"
 module-only = "pkg.cli"
 `;
-  expect(parseEntryPointTargets(text)).toEqual([]);
-});
-
-test("missing pyproject yields no targets", () => {
-  expect(readEntryPointTargets(mkdtempSync(join(tmpdir(), "qualety-entry-")))).toEqual([]);
+  const entryPoints = collectEntryPoints(sources, new Map([[packageDir, text]]));
+  expect(entryPoints.get(packageDir)).toEqual([
+    { file: cli, path: ["main"] },
+    { file: cli, path: ["Runner", "run"] },
+  ]);
 });

@@ -70,6 +70,17 @@ test("two files each instantiate once on a colliding line exit 0", async () => {
   expect(result.code).toBe(0);
 });
 
+test("pyproject entry-point classes are quiet, other thin classes still report", async () => {
+  const result = await runFixture("class-bad-entry-point");
+  expect(result.err).toBe("");
+  expect(result.code).toBe(1);
+  expect(result.out).toMatch(
+    /"UnusedBag" is not instantiated or subclassed and does not pay for the indirection/,
+  );
+  expect(result.out).not.toMatch(/"Settings"/);
+  expect(result.out).not.toMatch(/"Runner"/);
+});
+
 test("import-only is not a use", async () => {
   const result = await runFixture("class-bad-import-only");
   expect(result.err).toBe("");

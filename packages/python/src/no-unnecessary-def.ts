@@ -1,7 +1,6 @@
 import { basename } from "node:path";
 import { defineRule, type RuleContext } from "qualety";
-import { readEntryPointTargets } from "./entry-points.ts";
-import type { PythonNode, PythonSource } from "./python.ts";
+import type { EntryPoint, PythonNode, PythonSource } from "./python.ts";
 import {
   asNodes,
   childNodes,
@@ -14,7 +13,6 @@ import {
   isPythonNode,
   isSmallAndFlat,
   nameRange,
-  resolvePackageModule,
   scanPathLoadUses,
   tallyResolvedUse,
 } from "./walk.ts";
@@ -56,7 +54,9 @@ export const noUnnecessaryDef = defineRule({
     const scannedByPackage = groupByPackage(artifact.sources, cwd);
     for (const group of scannedByPackage.values()) {
       if (group.length > 0) {
-        scanPackageGroup(group, artifact.sources, cwd, context);
+        const entryPoints = artifact.entryPoints instanceof Map ? artifact.entryPoints : undefined;
+        const groupEntryPoints = entryPoints?.get(group[0]?.packageDir ?? "") ?? [];
+        scanPackageGroup(group, artifact.sources, groupEntryPoints, cwd, context);
       }
     }
   },
@@ -65,6 +65,7 @@ export const noUnnecessaryDef = defineRule({
 function scanPackageGroup(
   group: readonly PythonSource[],
   allSources: ReadonlyMap<string, PythonSource>,
+  entryPoints: readonly EntryPoint[],
   cwd: string,
   context: Pick<RuleContext, "report">,
 ) {
@@ -90,7 +91,7 @@ function scanPackageGroup(
       externalOnlyClasses,
     );
   });
-  markEntryPoints(group, defs, valueLoads);
+  markEntryPoints(entryPoints, defs, valueLoads);
   for (const def of defs) {
     if (!valueLoads.has(defKey(def))) {
       considerDef(def, context, callCounts, silenced, externalOnlyClasses);
@@ -100,19 +101,12 @@ function scanPackageGroup(
 
 // An installed script launcher calls the target, so it is a use no call site shows.
 function markEntryPoints(
-  group: readonly PythonSource[],
+  entryPoints: readonly EntryPoint[],
   defs: readonly Def[],
   valueLoads: Set<string>,
 ) {
-  const packageDir = group[0]?.packageDir;
-  if (packageDir === undefined) {
-    return;
-  }
-  const sources = new Map(group.map((unit) => [unit.file, unit]));
-  for (const target of readEntryPointTargets(packageDir)) {
-    const file = resolvePackageModule(target.module, packageDir, sources);
-    const path = target.attribute.split(".");
-    if (file === undefined || path.length > 2) {
+  for (const { file, path } of entryPoints) {
+    if (path.length > 2) {
       continue;
     }
     const name = path[path.length - 1] ?? "";

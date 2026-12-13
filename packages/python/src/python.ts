@@ -1,9 +1,10 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { type ArtifactBuildContext, runTimedCommand } from "qualety";
+import { collectEntryPoints, type EntryPoint } from "./entry-points.ts";
 import { collectNameCards, type ThresholdNameCard } from "./threshold-names.ts";
 
-export type { ThresholdNameCard };
+export type { EntryPoint, ThresholdNameCard };
 
 const SCAN_TIMEOUT_MS = 60_000;
 
@@ -22,6 +23,8 @@ export type PythonSource = {
 export type ParsedPythonProject = {
   sources: ReadonlyMap<string, PythonSource>;
   nameCards: readonly ThresholdNameCard[];
+  // package dir -> pyproject.toml scripts / entry points resolved to group sources
+  entryPoints: ReadonlyMap<string, readonly EntryPoint[]>;
 };
 
 declare module "qualety" {
@@ -73,7 +76,7 @@ export async function buildPythonProject(
 ): Promise<ParsedPythonProject> {
   const paths = pythonFiles(options.cwd, options.files);
   if (paths.length === 0) {
-    return { sources: new Map(), nameCards: [] };
+    return { sources: new Map(), nameCards: [], entryPoints: new Map() };
   }
   const requiredBy = options.requiredBy;
   const timeoutMs = options.timeoutMs ?? SCAN_TIMEOUT_MS;
@@ -101,7 +104,28 @@ export async function buildPythonProject(
     );
   }
   const sources = sourcesFromDump(dumped, options.cwd, requiredBy);
-  return { sources, nameCards: collectNameCards(sources, options.cwd) };
+  return {
+    sources,
+    nameCards: collectNameCards(sources, options.cwd),
+    entryPoints: collectEntryPoints(sources, readPyprojectTexts(sources)),
+  };
+}
+
+function readPyprojectTexts(sources: ReadonlyMap<string, PythonSource>): Map<string, string> {
+  const texts = new Map<string, string>();
+  const seen = new Set<string>();
+  for (const { packageDir } of sources.values()) {
+    if (seen.has(packageDir)) {
+      continue;
+    }
+    seen.add(packageDir);
+    // a package dir that fell back to cwd may have no pyproject.toml: no entry points
+    const pyproject = join(packageDir, "pyproject.toml");
+    if (existsSync(pyproject)) {
+      texts.set(packageDir, readFileSync(pyproject, "utf8"));
+    }
+  }
+  return texts;
 }
 
 async function dumpAst(

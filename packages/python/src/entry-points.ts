@@ -1,7 +1,12 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import type { PythonSource } from "./python.ts";
+import { resolvePackageModule } from "./walk.ts";
 
-export type EntryPointTarget = { module: string; attribute: string };
+/** A `pyproject.toml` script / entry-point target resolved to a group source file. */
+export type EntryPoint = {
+  file: string;
+  // dotted attribute split: ["main"], ["Cli", "run"]
+  path: string[];
+};
 
 const ENTRY_POINT_TABLES = new Set([
   "project.scripts",
@@ -11,22 +16,42 @@ const ENTRY_POINT_TABLES = new Set([
 const INLINE_ENTRY_POINT_KEYS = new Set(["scripts", "gui-scripts"]);
 
 /**
- * Callables that `pyproject.toml` names as console/GUI scripts or entry points.
- * The installed launcher calls them, so no in-repo call site exists. A missing
- * or unreadable `pyproject.toml` yields no targets.
+ * Entry points per package dir. The installed launcher calls each target, so
+ * no in-repo call site exists. `pyprojectTexts` maps a package dir to its
+ * `pyproject.toml` text; a dir without one contributes nothing.
  */
-export function readEntryPointTargets(packageDir: string): EntryPointTarget[] {
-  let text: string;
-  try {
-    text = readFileSync(join(packageDir, "pyproject.toml"), "utf8");
-  } catch {
-    return [];
+export function collectEntryPoints(
+  sources: ReadonlyMap<string, PythonSource>,
+  pyprojectTexts: ReadonlyMap<string, string>,
+): Map<string, EntryPoint[]> {
+  const byPackage = new Map<string, EntryPoint[]>();
+  for (const [packageDir, text] of pyprojectTexts) {
+    const groupSources = new Map([...sources].filter(([, unit]) => unit.packageDir === packageDir));
+    const entryPoints: EntryPoint[] = [];
+    for (const reference of parseEntryPointReferences(text)) {
+      const match = /^([\w.]+)\s*:\s*([\w.]+)$/.exec(
+        reference.replace(/\[[^\]]*\]\s*$/, "").trim(),
+      );
+      const file =
+        match?.[1] === undefined
+          ? undefined
+          : resolvePackageModule(match[1], packageDir, groupSources);
+      if (file !== undefined && match?.[2] !== undefined) {
+        entryPoints.push({ file, path: match[2].split(".") });
+      }
+    }
+    byPackage.set(packageDir, entryPoints);
   }
-  return parseEntryPointTargets(text);
+  return byPackage;
 }
 
-export function parseEntryPointTargets(text: string): EntryPointTarget[] {
-  const targets: EntryPointTarget[] = [];
+/**
+ * Quoted values of `[project.scripts]`, `[project.gui-scripts]`,
+ * `[project.entry-points.*]`, `[tool.poetry.scripts]`, and the inline
+ * `scripts = { ... }` form under `[project]`. Line-based: no TOML dependency.
+ */
+export function parseEntryPointReferences(text: string): string[] {
+  const references: string[] = [];
   let table: string | undefined;
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -39,49 +64,21 @@ export function parseEntryPointTargets(text: string): EntryPointTarget[] {
       table = undefined;
       continue;
     }
-    if (table === undefined) {
-      continue;
-    }
-    if (isEntryPointTable(table)) {
-      pushTargets(valueOfAssignment(line), targets);
-      continue;
-    }
-    if (table === "project") {
+    let fragment: string | undefined;
+    if (
+      table !== undefined &&
+      (ENTRY_POINT_TABLES.has(table) || table.startsWith("project.entry-points."))
+    ) {
+      const equals = line.indexOf("=");
+      fragment = equals === -1 ? undefined : line.slice(equals + 1);
+    } else if (table === "project") {
       const inline = /^["']?([\w-]+)["']?\s*=\s*\{(.*)\}/.exec(line);
-      if (inline?.[1] !== undefined && INLINE_ENTRY_POINT_KEYS.has(inline[1])) {
-        pushTargets(inline[2], targets);
-      }
+      fragment =
+        inline?.[1] !== undefined && INLINE_ENTRY_POINT_KEYS.has(inline[1]) ? inline[2] : undefined;
+    }
+    for (const quoted of fragment?.matchAll(/"([^"]*)"|'([^']*)'/g) ?? []) {
+      references.push(quoted[1] ?? quoted[2] ?? "");
     }
   }
-  return targets;
-}
-
-function isEntryPointTable(table: string): boolean {
-  return ENTRY_POINT_TABLES.has(table) || table.startsWith("project.entry-points.");
-}
-
-function valueOfAssignment(line: string): string | undefined {
-  const equals = line.indexOf("=");
-  return equals === -1 ? undefined : line.slice(equals + 1);
-}
-
-function pushTargets(fragment: string | undefined, targets: EntryPointTarget[]) {
-  if (fragment === undefined) {
-    return;
-  }
-  for (const match of fragment.matchAll(/"([^"]*)"|'([^']*)'/g)) {
-    const target = parseObjectReference(match[1] ?? match[2] ?? "");
-    if (target !== undefined) {
-      targets.push(target);
-    }
-  }
-}
-
-function parseObjectReference(reference: string): EntryPointTarget | undefined {
-  const withoutExtras = reference.replace(/\[[^\]]*\]\s*$/, "").trim();
-  const match = /^([\w.]+)\s*:\s*([\w.]+)$/.exec(withoutExtras);
-  if (match?.[1] === undefined || match[2] === undefined) {
-    return undefined;
-  }
-  return { module: match[1], attribute: match[2] };
+  return references;
 }
